@@ -1482,6 +1482,60 @@ test("minimap: on by default with one thumbnail per page in the page's aspect ra
   await page.close();
 });
 
+test("minimap: its width follows the panel's (a tenth, in 10 px steps); thumbnails are redrawn at the new size", async () => {
+  const pdf = path.join(tmp, "minimap-width.pdf");
+  fs.writeFileSync(pdf, samplePdf(3));
+  const { page, errors } = await open(await serve(pdf));
+  await openMinimap(page, 3);
+  await page.waitForFunction(thumbInked, 1);
+  const geom = () => page.evaluate(() => {
+    const m = /** @type {HTMLElement} */ (document.getElementById("minimap"));
+    const c = /** @type {HTMLElement} */ (document.getElementById("viewerContainer"));
+    const t = /** @type {HTMLElement} */ (m.querySelector(".thumb[data-page-number='1']"));
+    const canvas = /** @type {HTMLCanvasElement} */ (t.querySelector("canvas"));
+    return {
+      minimap: m.getBoundingClientRect().width, thumbW: t.clientWidth, thumbH: t.clientHeight,
+      viewerRight: window.innerWidth - c.getBoundingClientRect().right, canvasW: canvas.width,
+      dpr: Math.min(2, window.devicePixelRatio || 1),
+    };
+  });
+  const ratio = await page.locator(".page[data-page-number='1']").evaluate((e) => e.clientHeight / e.clientWidth);
+  const g1 = await geom();
+  assert.deepEqual([g1.minimap, g1.thumbW, g1.viewerRight], [120, 100, 120], "1000 px: as before");
+
+  await page.setViewportSize({ width: 1600, height: 800 });
+  await page.waitForFunction(() => document.getElementById("minimap")?.getBoundingClientRect().width === 180);
+  // the main view's pages are drawn again (fit width): the thumbnail is redrawn at 160 px
+  await page.waitForFunction((w) => {
+    const c = /** @type {HTMLCanvasElement | null} */ (document.querySelector("#minimap .thumb[data-page-number='1'] canvas"));
+    return c?.width === w;
+  }, Math.round(160 * g1.dpr));
+  const g2 = await geom();
+  assert.equal(g2.thumbW, 160);
+  assert.ok(Math.abs(g2.thumbH - 160 * ratio) <= 1, `thumb height ${g2.thumbH} for ratio ${ratio}`);
+  assert.equal(g2.viewerRight, 180, "the pages end where the minimap starts");
+  await page.waitForFunction(thumbInked, 1);
+  // the annotations panel sits to the minimap's left
+  await page.click("#panelToggle");
+  assert.equal(await page.evaluate(() => window.innerWidth - (document.getElementById("annotPanel")?.getBoundingClientRect().right ?? 0)), 180);
+  assert.equal(await page.evaluate(() => window.innerWidth - (document.getElementById("viewerContainer")?.getBoundingClientRect().right ?? 0)), 500);
+  await page.click("#panelToggle");
+
+  // narrow: down to the 60 px floor
+  await page.setViewportSize({ width: 400, height: 800 });
+  await page.waitForFunction(() => document.getElementById("minimap")?.getBoundingClientRect().width === 80);
+  assert.equal((await geom()).thumbW, 60);
+  // a resize within the same 10 px step changes nothing
+  await page.setViewportSize({ width: 1000, height: 800 });
+  await page.waitForFunction(() => document.getElementById("minimap")?.getBoundingClientRect().width === 120);
+  await page.setViewportSize({ width: 1020, height: 800 });
+  await page.waitForTimeout(100);
+  assert.equal((await geom()).minimap, 120);
+
+  assert.deepEqual(errors.filter((e) => !/Warning/.test(e)), []);
+  await page.close();
+});
+
 test("minimap: the viewport box follows scrolling and zoom; click and drag scroll the pages", async () => {
   const pdf = path.join(tmp, "minimap-box.pdf");
   fs.writeFileSync(pdf, samplePdf(5));

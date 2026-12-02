@@ -28,7 +28,7 @@
  * annotationsrebuilt {anns} (annotate.mjs).
  */
 
-import { mapScrollToMinimap, mapMinimapToScroll } from "./minimaplayout.mjs";
+import { mapScrollToMinimap, mapMinimapToScroll, minimapWidths } from "./minimaplayout.mjs";
 import { hex, normRect, quadRect } from "./marking.mjs";
 
 /** @typedef {import("./marking.mjs").Ann} Ann */
@@ -40,8 +40,11 @@ import { hex, normRect, quadRect } from "./marking.mjs";
  *   rendered: boolean, stale: boolean, task: any, w: number, h: number}} Thumb
  */
 
-/** Thumbnail width (CSS px). */
-const THUMB_W = 100;
+/**
+ * Thumbnail width (CSS px): a tenth of the panel's width (minimapWidths), set by `fitWidth`
+ * as the panel is resized. One minimap per webview, so a module variable.
+ */
+let thumbW = 100;
 /** Thumbnails this far outside the minimap's visible part are rendered too (CSS px). */
 const AHEAD_PX = 200;
 /** Longest wait for an idle moment before the next own render starts anyway (ms). */
@@ -81,7 +84,7 @@ function whenIdle(fn) {
 }
 
 /** Thumbnail height (CSS px) of a page of size `s`. @param {{w: number, h: number}} s */
-const thumbHeight = (s) => Math.max(1, Math.round((THUMB_W * s.h) / s.w));
+const thumbHeight = (s) => Math.max(1, Math.round((thumbW * s.h) / s.w));
 
 /**
  * @param {{pdfViewer: any, eventBus: any, container: HTMLElement, getDocument: () => any,
@@ -250,6 +253,33 @@ export function setupMinimap({ pdfViewer, eventBus, container, getDocument, vsco
     currentEl = el;
   }
 
+  /**
+   * Size the minimap to the panel (minimapWidths of the window's width): the column and
+   * thumbnails through CSS variables, the thumbnails' heights here. A thumbnail drawn at the
+   * old size keeps its image, stretched, until it is redrawn: at once from the main view's
+   * pages on screen, lazily by own renders for the rest. Nothing happens until the width
+   * crosses a 10 px step.
+   */
+  function fitWidth() {
+    const { thumb, column } = minimapWidths(document.documentElement.clientWidth || window.innerWidth);
+    const style = document.body.style;
+    if (thumb === thumbW && style.getPropertyValue("--mm-w")) return;
+    thumbW = thumb;
+    style.setProperty("--mm-w", `${column}px`);
+    style.setProperty("--mm-thumb-w", `${thumb}px`);
+    for (const t of thumbs) {
+      t.el.style.height = `${thumbHeight(t)}px`;
+      if (t.rendered) t.stale = true;
+    }
+    if (!open || needsSync) return;
+    stopRenders();
+    thumbs.forEach((t, i) => {
+      const view = pdfViewer.getPageView(i);
+      if (view?.renderingState === FINISHED) copyFrom(view, i + 1);
+    });
+    afterLayout();
+  }
+
   // ---- copies of the main view's pages ---------------------------------------------------
   /**
    * Draw page `n`'s canvas from the main view, scaled down, into its thumbnail. pdf.js's
@@ -269,7 +299,7 @@ export function setupMinimap({ pdfViewer, eventBus, container, getDocument, vsco
     if (Math.abs(src.height / src.width - t.h / t.w) > 0.02 * (t.h / t.w)) return;
     t.task?.cancel();
     const dpr = Math.min(2, window.devicePixelRatio || 1);
-    t.canvas.width = Math.round(THUMB_W * dpr);
+    t.canvas.width = Math.round(thumbW * dpr);
     t.canvas.height = Math.round(thumbHeight(t) * dpr);
     const ctx = t.canvas.getContext("2d");
     if (!ctx) return;
@@ -379,7 +409,7 @@ export function setupMinimap({ pdfViewer, eventBus, container, getDocument, vsco
       // an explicit rotation replaces the page's own /Rotate rather than adding to it
       const rotation = ((page.rotate || 0) + pdfViewer.pagesRotation) % 360;
       const dpr = Math.min(2, window.devicePixelRatio || 1);
-      const viewport = page.getViewport({ scale: (THUMB_W * dpr) / page.getViewport({ scale: 1, rotation }).width, rotation });
+      const viewport = page.getViewport({ scale: (thumbW * dpr) / page.getViewport({ scale: 1, rotation }).width, rotation });
       const off = document.createElement("canvas");
       off.width = Math.max(1, Math.round(viewport.width));
       off.height = Math.max(1, Math.round(viewport.height));
@@ -462,7 +492,7 @@ export function setupMinimap({ pdfViewer, eventBus, container, getDocument, vsco
       return;
     }
     const [vx0, vy0, vx1, vy1] = pdfPage.view;
-    const sx = THUMB_W / (vx1 - vx0);
+    const sx = thumbW / (vx1 - vx0);
     const sy = thumbHeight(t) / (vy1 - vy0);
     /** @type {HTMLElement[]} */
     const marks = [];
@@ -662,11 +692,13 @@ export function setupMinimap({ pdfViewer, eventBus, container, getDocument, vsco
   });
 
   renderToggle();
+  fitWidth();
 
   return {
     /** The tab is shown again: render what was waiting, place the box. */
     onShown() {
       if (!isVisible()) return;
+      fitWidth();
       geometry = null;
       pump();
       scheduleBox(true);
@@ -674,6 +706,7 @@ export function setupMinimap({ pdfViewer, eventBus, container, getDocument, vsco
     },
     /** The view was resized. */
     refresh() {
+      fitWidth();
       geometry = null;
       scheduleBox(true);
       pump();

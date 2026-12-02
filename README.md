@@ -238,13 +238,18 @@ The extension logs to the output channel *PDF viewer (vscode-pdf-mcp)*.
 
 ### Minimap
 
-A column of page thumbnails to the right of the pages, 100 px wide, each in its page's
+A column of page thumbnails to the right of the pages, each in its page's
 aspect ratio, with a translucent box over the part of the document on screen. It is on
 by default; the toolbar's minimap icon (*Minimap*) hides it, and the choice is remembered per tab. A click
 scrolls the pages so the point you clicked is in the middle of the view (keeping the
 place within the page); a drag keeps doing so. In a long document the minimap scrolls
 along with the pages, so the box stays in view; the wheel and its scrollbar (VS Code's, like
 the pages') scroll it on its own.
+
+Its width follows the panel's: the thumbnails are a tenth of the tab's width, in steps of
+10 px (100 px at 1000 px), between 60 and 280 px, the column 20 px wider. A thumbnail
+drawn at the old size keeps its image, stretched, until it is redrawn at the new one (at
+once for the pages on screen, lazily for the rest).
 
 - Thumbnails are copied from the pages the viewer renders: each page drawn in the main
   view is scaled down into its thumbnail, at no rendering cost. Only pages the main view
@@ -581,7 +586,7 @@ geometry, threads, shortcuts; shared with the unit tests).
 Minimap code: `media/minimap.mjs` (thumbnails, their render queue, the marks over them,
 the box, click and drag; it takes the marks from annotate.mjs's `annotationsrebuilt`
 event), `media/minimaplayout.mjs` (the mapping between the pages' scroll position and the
-minimap, without DOM; shared with the unit tests).
+minimap, and the minimap's width for a panel width, without DOM; shared with the unit tests).
 
 ## Gotchas
 

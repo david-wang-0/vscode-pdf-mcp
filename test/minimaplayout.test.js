@@ -91,3 +91,21 @@ test("minimap: a zero-height page or thumbnail gives finite positions, in order"
     last = back;
   }
 });
+
+test("minimapWidths: a tenth of the panel in 10 px steps, 60 to 280 px; the column 20 px wider", async () => {
+  const { minimapWidths } = await load();
+  assert.deepEqual(minimapWidths(1000), { thumb: 100, column: 120 }, "a 1000 px panel keeps the old size");
+  assert.deepEqual(minimapWidths(1600), { thumb: 160, column: 180 });
+  assert.deepEqual(minimapWidths(1640), { thumb: 160, column: 180 }, "rounded to the step");
+  assert.deepEqual(minimapWidths(1660), { thumb: 170, column: 190 });
+  assert.deepEqual(minimapWidths(300), { thumb: 60, column: 80 }, "lower bound");
+  assert.deepEqual(minimapWidths(0), { thumb: 60, column: 80 });
+  assert.deepEqual(minimapWidths(5000), { thumb: 280, column: 300 }, "upper bound");
+  // monotone in the panel's width
+  let last = 0;
+  for (let w = 0; w <= 4000; w += 7) {
+    const { thumb } = minimapWidths(w);
+    assert.ok(thumb >= last);
+    last = thumb;
+  }
+});

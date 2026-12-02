@@ -62,3 +62,25 @@ export function mapMinimapToScroll(pages, y) {
   if (!pages.length) return 0;
   return along(knots(pages).map(([a, b]) => /** @type {[number, number]} */ ([b, a])), y);
 }
+
+/** Thumbnail width bounds (CSS px) and the step it moves in. */
+const THUMB_MIN = 60;
+const THUMB_MAX = 280;
+const THUMB_STEP = 10;
+/** Share of the panel's width the thumbnails take. */
+const THUMB_SHARE = 0.1;
+/** The column is this much wider than its thumbnails (margins and VS Code's scrollbar). */
+const COLUMN_EXTRA = 20;
+
+/**
+ * The minimap's width for a panel (the editor tab) `panelWidth` CSS px wide: thumbnails a
+ * tenth of it, in steps of 10 px (so a resize redraws them only now and then), between 60
+ * and 280 px; the column 20 px wider. A 1000 px panel keeps the old 100 px thumbnails.
+ * @param {number} panelWidth
+ * @returns {{thumb: number, column: number}}
+ */
+export function minimapWidths(panelWidth) {
+  const raw = Math.round((Math.max(0, panelWidth) * THUMB_SHARE) / THUMB_STEP) * THUMB_STEP;
+  const thumb = Math.min(THUMB_MAX, Math.max(THUMB_MIN, raw));
+  return { thumb, column: thumb + COLUMN_EXTRA };
+}

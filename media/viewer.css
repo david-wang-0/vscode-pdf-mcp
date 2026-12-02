@@ -332,7 +332,7 @@ body.synctex-hover .page, body.synctex-hover .textLayer, body.synctex-hover .tex
   top: 32px;
   bottom: 0;
   right: 0;
-  width: 120px;
+  width: var(--mm-w, 120px);
   box-sizing: border-box;
   padding: 2px 0 8px;
   overflow-x: hidden;
@@ -343,16 +343,16 @@ body.synctex-hover .page, body.synctex-hover .textLayer, body.synctex-hover .tex
   user-select: none;
 }
 /* A long document's minimap scrolls with VS Code's own scrollbar (the webview's default
-   style, as the pages have); the 100 px thumbnails still fit beside it. */
+   style, as the pages have); the thumbnails (the column's width less 20 px) still fit beside it. */
 #minimap[hidden] { display: none; }
 body.finding #minimap { top: 64px; }
-body.minimap-open #viewerContainer { right: 120px; }
+body.minimap-open #viewerContainer { right: var(--mm-w, 120px); }
 /* The minimap sits at the right edge and the panel to its left, as their toolbar buttons do. */
-body.minimap-open #annotPanel { right: 120px; }
-body.minimap-open.panel-open #viewerContainer { right: 440px; }
+body.minimap-open #annotPanel { right: var(--mm-w, 120px); }
+body.minimap-open.panel-open #viewerContainer { right: calc(var(--mm-w, 120px) + 320px); }
 #minimap .thumb {
   position: relative;
-  width: 100px;
+  width: var(--mm-thumb-w, 100px);
   margin: 6px auto 0;
   background: #fff;
   border: 1px solid rgba(0, 0, 0, 0.25);
