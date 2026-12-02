@@ -88,6 +88,8 @@ ${extraHead}</head>
 <div id="colorMenu" class="vpdf-ui menu" role="menu" aria-label="Colour" hidden></div>
 <div id="findbar" hidden>
   <input id="findInput" type="text" placeholder="Find in document" aria-label="Find in document">
+  <button id="findCase" role="checkbox" aria-checked="false" title="Match case (Alt+C)" aria-label="Match case"><span class="codicon codicon-case-sensitive" aria-hidden="true"></span></button>
+  <button id="findRegex" role="checkbox" aria-checked="false" title="Use regular expression (Alt+R)" aria-label="Use regular expression"><span class="codicon codicon-regex" aria-hidden="true"></span></button>
   <button id="findPrev" title="Previous match (Shift+Enter)" aria-label="Previous match"><span class="codicon codicon-arrow-up" aria-hidden="true"></span></button>
   <button id="findNext" title="Next match (Enter)" aria-label="Next match"><span class="codicon codicon-arrow-down" aria-hidden="true"></span></button>
   <span id="findResult"></span>

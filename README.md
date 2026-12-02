@@ -204,7 +204,20 @@ The extension logs to the output channel *PDF viewer (vscode-pdf-mcp)*.
   when the editor is resized), the mark tools, *Annotations* (the side panel), the minimap
   icon (page thumbnails with your marks as coloured ticks; click or drag in it to scroll; on
   by default, and remembered). When the editor is too narrow for the toolbar, it scrolls
-  sideways (wheel or touchpad). Ctrl+F opens a find bar (Enter, Shift+Enter, Escape).
+  sideways (wheel or touchpad). Ctrl+F opens a find bar (Enter, Shift+Enter, Escape)
+  with VS Code's two options: *Match case* (Alt+C) and *Use regular expression* (Alt+R).
+  Each search again at once and is remembered per tab. A regex is a JavaScript one, run
+  over pdf.js's normalised page text (ligatures split, hyphenated line ends joined), in a
+  Web Worker: JavaScript's engine backtracks, and a pattern like `(a+)+b` could otherwise
+  freeze the viewer. A worker that answers no page for 1 s is terminated and the bar says
+  *regex too slow*; the next search starts a new one. Empty matches are skipped, at most
+  10000 matches per page; an invalid pattern shows *invalid regex* and a red field (the
+  error in its tooltip). Code: `media/findregex.mjs` (compile, match),
+  `media/findworker.mjs` (the worker and its watchdog), used through a subclass of
+  pdf.js's `PDFFindController` that overrides its public `match`. pdf.js's matcher is
+  synchronous, so a regex search takes two passes: the first sends every page to the
+  worker and finds nothing (the bar keeps its old text meanwhile), the second, run when
+  all pages are answered, takes the matches from the cache.
 - The toolbar and the find bar are icon buttons in the style of VS Code's own editor
   toolbars and find widget: VS Code's codicons (`@vscode/codicons`), each with a tooltip
   and an accessible name, no fill until hovered, and a tool that is on framed like the find

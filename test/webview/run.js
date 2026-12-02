@@ -230,6 +230,143 @@ test("webview renders, selects, follows goto, reloads in place and finds", async
   await page.close();
 });
 
+test("find: Match case and Use regular expression toggle by click and Alt+C / Alt+R, search again at once, keep the focus and are remembered", async () => {
+  const pdf = path.join(tmp, "find-options.pdf");
+  fs.writeFileSync(pdf, samplePdf(5));
+  const { page, errors } = await open(await serve(pdf));
+  // "* of N": any current match of N (a search starts from the page on show)
+  const result = (/** @type {string} */ want) => page.waitForFunction((w) => {
+    const got = document.getElementById("findResult")?.textContent || "";
+    return w.startsWith("* of ") ? /^\d+ of /.test(got) && got.endsWith(w.slice(1)) : got === w;
+  }, want);
+  await page.locator("#viewerContainer").click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press("Control+f");
+
+  // both off at first: case-insensitive, literal
+  assert.equal(await page.getAttribute("#findCase", "aria-checked"), "false");
+  assert.equal(await page.getAttribute("#findRegex", "aria-checked"), "false");
+  assert.equal(await page.getByRole("checkbox", { name: "Match case" }).getAttribute("id"), "findCase");
+  assert.equal(await page.getByRole("checkbox", { name: "Use regular expression" }).getAttribute("id"), "findRegex");
+  await page.fill("#findInput", "unique MARKER");
+  await result("1 of 5");
+  await page.fill("#findInput", "alpha[24]");
+  await result("not found");
+
+  // Match case: a click searches again at once and leaves the focus in the field
+  await page.fill("#findInput", "unique MARKER");
+  await result("1 of 5");
+  await page.click("#findCase");
+  assert.equal(await page.getAttribute("#findCase", "aria-checked"), "true");
+  await result("not found");
+  assert.equal(await page.evaluate(() => document.activeElement?.id), "findInput");
+  await page.keyboard.press("Alt+c");
+  assert.equal(await page.getAttribute("#findCase", "aria-checked"), "false");
+  await result("1 of 5");
+
+  // Use regular expression, by its key
+  await page.fill("#findInput", "alpha[24]");
+  await result("not found");
+  await page.keyboard.press("Alt+r");
+  assert.equal(await page.getAttribute("#findRegex", "aria-checked"), "true");
+  await result("1 of 2");
+  await page.waitForFunction(() => /** @type {HTMLInputElement} */ (document.getElementById("pageNumber")).value === "2");
+  await page.keyboard.press("Enter");
+  await result("2 of 2");
+  await page.waitForFunction(() => /** @type {HTMLInputElement} */ (document.getElementById("pageNumber")).value === "4");
+  // the match is highlighted on its page (once pdf.js has drawn the text layer)
+  await page.waitForFunction(() => [...document.querySelectorAll(".page[data-page-number='4'] .textLayer .highlight.selected")]
+    .map((h) => h.textContent).join("") === "alpha4");
+  await page.fill("#findInput", "Filler line \\d+ on page 3");
+  await result("1 of 30");
+
+  // regex and case together; an invalid pattern says so and marks the field
+  await page.fill("#findInput", "UNIQUE marker alpha\\d");
+  await result("* of 5");
+  await page.click("#findCase");
+  await result("not found");
+  await page.click("#findCase");
+  await page.fill("#findInput", "alpha(");
+  await result("invalid regex");
+  assert.equal(await page.getAttribute("#findInput", "aria-invalid"), "true");
+  await page.fill("#findInput", "alpha(1|5)");
+  await result("* of 2");
+  assert.equal(await page.getAttribute("#findInput", "aria-invalid"), "false");
+  // a pattern with only empty matches finds nothing and does not hang
+  await page.fill("#findInput", "x*");
+  await result("not found");
+
+  // remembered in the webview state with the other preferences
+  assert.deepEqual(await page.evaluate(() => {
+    const s = /** @type {any} */ (window).__state;
+    return [s.findCaseSensitive, s.findRegex];
+  }), [false, true]);
+  // off again: back to a literal search, where "(" is just a character
+  await page.click("#findRegex");
+  await page.fill("#findInput", "alpha(");
+  await result("not found");
+  assert.equal(await page.getAttribute("#findInput", "aria-invalid"), "false");
+
+  assert.deepEqual(errors.filter((e) => !/Warning/.test(e)), []);
+  await page.close();
+});
+
+test("find: a regex search over a long document is fast", async () => {
+  const pdf = path.join(tmp, "find-long.pdf");
+  fs.writeFileSync(pdf, samplePdf(200));
+  const { page, errors } = await open(await serve(pdf));
+  await page.locator("#viewerContainer").click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press("Control+f");
+  await page.click("#findRegex");
+  // the first search extracts every page's text; time the ones after it
+  await page.fill("#findInput", "alpha1\\d\\d");
+  await page.waitForFunction(() => document.getElementById("findResult")?.textContent === "1 of 100", null, { timeout: 30000 });
+  const ms = await page.evaluate(async () => {
+    const input = /** @type {HTMLInputElement} */ (document.getElementById("findInput"));
+    const t0 = performance.now();
+    input.value = "Filler line 1\\d on page 1\\d\\d\\b";
+    input.dispatchEvent(new Event("input"));
+    const shown = () => document.getElementById("findResult")?.textContent;
+    await new Promise((resolve) => {
+      const check = () => (shown() === "1 of 1000" || performance.now() - t0 > 10000 ? resolve(null) : requestAnimationFrame(check));
+      check();
+    });
+    return { ms: performance.now() - t0, shown: shown() };
+  });
+  assert.equal(ms.shown, "1 of 1000");
+  assert.ok(ms.ms < 1000, `200 pages searched in ${Math.round(ms.ms)} ms`);
+  assert.deepEqual(errors.filter((e) => !/Warning/.test(e)), []);
+  await page.close();
+});
+
+test("find: a catastrophic regex runs in a worker: the viewer stays responsive, says 'regex too slow', and the next search works", async () => {
+  const pdf = path.join(tmp, "find-catastrophic.pdf");
+  fs.writeFileSync(pdf, makePdf([["a".repeat(40)], ["aaa bbb"]]));
+  const { page, errors } = await open(await serve(pdf));
+  await page.locator("#viewerContainer").click({ position: { x: 5, y: 5 } });
+  await page.keyboard.press("Control+f");
+  await page.click("#findRegex");
+  // (a+)+b over 40 a's backtracks about 2^40 steps: it would never end on the main thread
+  const t0 = Date.now();
+  await page.fill("#findInput", "(a+)+b");
+  // the page answers at once while the worker grinds
+  const busy = await page.evaluate(() => new Promise((resolve) => {
+    const t = performance.now();
+    requestAnimationFrame(() => resolve(performance.now() - t));
+  }));
+  assert.ok(/** @type {number} */ (busy) < 200, `a frame came after ${busy} ms`);
+  await page.waitForFunction(() => document.getElementById("findResult")?.textContent === "regex too slow", null, { timeout: 5000 });
+  assert.ok(Date.now() - t0 < 4000, `gave up after ${Date.now() - t0} ms`);
+  assert.equal(await page.locator(".textLayer .highlight").count(), 0);
+  // a sane pattern next: a new worker, found and highlighted
+  await page.fill("#findInput", "b+");
+  await page.waitForFunction(() => document.getElementById("findResult")?.textContent === "1 of 1");
+  await page.fill("#findInput", "a{20}");
+  await page.waitForFunction(() => /\d+ of 2$/.test(document.getElementById("findResult")?.textContent || ""));
+  await page.waitForFunction(() => document.querySelectorAll(".page[data-page-number='1'] .textLayer .highlight").length > 0);
+  assert.deepEqual(errors.filter((e) => !/Warning/.test(e)), []);
+  await page.close();
+});
+
 test("Ctrl+wheel zooms around the pointer; a plain wheel scrolls", async () => {
   const pdf = path.join(tmp, "zoom.pdf");
   fs.writeFileSync(pdf, samplePdf(3));

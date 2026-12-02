@@ -18,6 +18,8 @@ import { normaliseSelection } from "./textnorm.mjs";
 import { setupMarking } from "./annotate.mjs";
 import { setupSynctex } from "./synctex.mjs";
 import { setupMinimap } from "./minimap.mjs";
+import { compileRegex } from "./findregex.mjs";
+import { RegexSearch } from "./findworker.mjs";
 
 // @ts-ignore provided by VS Code (or the development harness)
 const vscode = acquireVsCodeApi();
@@ -38,6 +40,8 @@ const message = $("message");
 const findbar = $("findbar");
 const findInput = /** @type {HTMLInputElement} */ ($("findInput"));
 const findResult = $("findResult");
+const findCase = $("findCase");
+const findRegex = $("findRegex");
 
 /** @param {string} text */
 function showMessage(text) {
@@ -86,7 +90,34 @@ const findLinkService = /** @type {any} */ ({
   set page(n) { linkService.page = n; },
   get pagesCount() { return linkService.pagesCount; },
 });
-const findController = new PDFFindController({ eventBus, linkService: findLinkService });
+/**
+ * The find bar's options (Match case, Use regular expression), remembered in the webview
+ * state. `regex`: the compiled query in regex mode (null: none, or invalid, see `regexError`).
+ */
+const findOpts = (() => {
+  const s = vscode.getState?.() || {};
+  return { caseSensitive: !!s.findCaseSensitive, regex: !!s.findRegex };
+})();
+/** @type {RegExp | null} */
+let activeRegex = null;
+let regexError = "";
+/** The regex search in a Web Worker, with a watchdog (findworker.mjs). */
+const regexSearch = new RegexSearch();
+/**
+ * pdf.js's find controller, with its public matcher replaced in regex mode: the pattern
+ * runs over pdf.js's own normalised page text, so highlights, counts and next/previous
+ * stay pdf.js's. It runs in a worker (a backtracking pattern cannot freeze the viewer):
+ * the first pass sends the pages there and finds nothing; once all are answered, `find`
+ * searches again and gets them from the cache.
+ */
+class FindController extends PDFFindController {
+  /** @param {any} query @param {string} pageContent @param {number} pageIndex */
+  match(query, pageContent, pageIndex) {
+    if (!findOpts.regex) return super.match(query, pageContent, pageIndex);
+    return activeRegex ? regexSearch.matches(pageIndex, pageContent) || [] : [];
+  }
+}
+const findController = new FindController({ eventBus, linkService: findLinkService });
 const pdfViewer = new PDFViewer({
   container,
   eventBus,
@@ -362,17 +393,58 @@ container.addEventListener("click", (e) => {
 function find(type, previous) {
   if (type !== "new" || !findInput.value) findOrigin = null;
   else findOrigin ??= Math.min(linkService.page, linkService.pagesCount);
+  if (type === "new") {
+    compileFind();
+    if (activeRegex) {
+      // the matches come from the worker; when they are all in, search again from here
+      const query = findInput.value;
+      regexSearch.start(query, findOpts.caseSensitive, linkService.pagesCount, (s) => {
+        if (s === "done" && findInput.value === query && !findbar.hidden) dispatchFind("new", false);
+        else if (s === "timeout") showMatches({ matchesCount: { current: 0, total: 0 } });
+      });
+    } else {
+      regexSearch.cancel();
+    }
+  } else if (regexSearch.pending) {
+    return;
+  }
+  dispatchFind(type, previous);
+}
+/** @param {string} type @param {boolean} previous */
+function dispatchFind(type, previous) {
   eventBus.dispatch("find", {
     source: findbar,
     type,
     query: findInput.value,
-    caseSensitive: false,
+    caseSensitive: findOpts.caseSensitive,
     entireWord: false,
     highlightAll: true,
     findPrevious: previous,
     matchDiacritics: false,
   });
 }
+/** Compile the query for regex mode and show whether it is valid. */
+function compileFind() {
+  const c = findOpts.regex && findInput.value ? compileRegex(findInput.value, findOpts.caseSensitive) : null;
+  activeRegex = c?.re ?? null;
+  regexError = c?.error ?? "";
+  findInput.setAttribute("aria-invalid", String(!!regexError));
+  findInput.title = regexError ? `Invalid regular expression: ${regexError}` : "";
+  findbar.classList.toggle("invalid", !!regexError);
+}
+function renderFindOpts() {
+  findCase.setAttribute("aria-checked", String(findOpts.caseSensitive));
+  findRegex.setAttribute("aria-checked", String(findOpts.regex));
+}
+/** Flip an option, remember it and search again at once, from where the search started. @param {"caseSensitive" | "regex"} key */
+function toggleFindOpt(key) {
+  findOpts[key] = !findOpts[key];
+  vscode.setState?.({ ...(vscode.getState?.() || {}), findCaseSensitive: findOpts.caseSensitive, findRegex: findOpts.regex });
+  renderFindOpts();
+  if (findInput.value) find("new", false);
+  else compileFind();
+}
+renderFindOpts();
 function openFind() {
   findbar.hidden = false;
   document.body.classList.add("finding");
@@ -386,6 +458,7 @@ function closeFind() {
   findbar.hidden = true;
   document.body.classList.remove("finding");
   findOrigin = null;
+  regexSearch.cancel();
   eventBus.dispatch("findbarclose", { source: findbar });
   container.focus();
 }
@@ -406,11 +479,21 @@ findInput.addEventListener("keydown", (e) => {
 $("findNext").addEventListener("click", () => find("again", false));
 $("findPrev").addEventListener("click", () => find("again", true));
 $("findClose").addEventListener("click", closeFind);
+// the options keep the focus in the field, as VS Code's find widget does
+for (const [el, key] of /** @type {[HTMLElement, "caseSensitive" | "regex"][]} */ ([[findCase, "caseSensitive"], [findRegex, "regex"]])) {
+  el.addEventListener("mousedown", (e) => e.preventDefault());
+  el.addEventListener("click", () => toggleFindOpt(key));
+}
 window.addEventListener("keydown", (e) => {
   if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "f") {
     e.preventDefault();
     e.stopPropagation();
     openFind();
+  } else if (e.altKey && !e.ctrlKey && !e.metaKey && !findbar.hidden && (e.code === "KeyC" || e.code === "KeyR")) {
+    // Alt+C / Alt+R, VS Code's keys for the find widget's options
+    e.preventDefault();
+    e.stopPropagation();
+    toggleFindOpt(e.code === "KeyC" ? "caseSensitive" : "regex");
   } else if (e.key === "Escape" && !findbar.hidden) {
     closeFind();
   }
@@ -418,7 +501,11 @@ window.addEventListener("keydown", (e) => {
 /** @param {{matchesCount: {current: number, total: number}}} e */
 function showMatches({ matchesCount }) {
   const { current, total } = matchesCount || { current: 0, total: 0 };
-  findResult.textContent = !findInput.value ? "" : total ? `${current} of ${total}` : "not found";
+  const regexOn = findOpts.regex && findInput.value && !regexError;
+  // the first pass of a regex search finds nothing by design: wait for the second
+  if (regexOn && regexSearch.pending) return;
+  findResult.textContent = !findInput.value ? "" : regexError ? "invalid regex"
+    : regexOn && regexSearch.timedOut ? "regex too slow" : total ? `${current} of ${total}` : "not found";
 }
 eventBus.on("updatefindmatchescount", showMatches);
 eventBus.on("updatefindcontrolstate", showMatches);
