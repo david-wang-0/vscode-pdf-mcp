@@ -119,6 +119,18 @@ input {
 }
 body.finding #viewerContainer { top: 64px; }
 
+/* A reload's cover (viewer.js): the old pages, still, until the new ones have drawn. Under
+   the toolbar, the panel and the popups; clicks go through to the new pages. */
+#reloadCover {
+  position: fixed;
+  overflow: hidden;
+  z-index: 8;
+  pointer-events: none;
+  background: var(--vscode-editor-background, #ddd);
+}
+#reloadCover > * { position: absolute; }
+#reloadCover > .coverPage { background: #fff; box-shadow: 0 0 2px rgba(0, 0, 0, 0.25); }
+
 #message {
   position: absolute;
   left: 50%;

@@ -2148,3 +2148,54 @@ test("minimap: an own render waiting for idle time when a reload drops the docum
   assert.deepEqual(errors, []);
   await page.close();
 });
+
+test("reload: no blank frame; the old pages stay on screen as a still cover until the new ones have drawn, then the cover goes", async () => {
+  const pdf = path.join(tmp, "reload-cover.pdf");
+  fs.writeFileSync(pdf, samplePdf(5));
+  const { page, errors } = await open(await serve(pdf));
+  await page.waitForSelector(".page[data-page-number='1'] canvas:not([hidden])");
+
+  // sample every frame: the page at the middle of the view, drawn (a visible canvas) or
+  // covered by the still picture; a frame with neither is a blank flash
+  await page.evaluate(() => {
+    const w = /** @type {any} */ (window);
+    w.__frames = [];
+    w.__sampling = true;
+    const step = () => {
+      const c = /** @type {HTMLElement} */ (document.getElementById("viewerContainer")).getBoundingClientRect();
+      const at = document.elementsFromPoint(c.left + c.width / 2, c.top + c.height / 2);
+      const pageDiv = at.find((e) => e.classList.contains("page"));
+      const drawn = !!pageDiv?.querySelector("canvas:not([hidden])");
+      const covered = !!document.getElementById("reloadCover")?.querySelector("canvas");
+      w.__frames.push({ drawn, covered });
+      if (w.__sampling) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  });
+
+  fs.writeFileSync(pdf, samplePdf(5, "v2"));
+  const mark = await count(page);
+  await page.evaluate(() => /** @type {any} */ (window).__reload());
+  await posted(page, { type: "loaded", reload: true }, mark);
+  await page.waitForFunction(() => !document.getElementById("reloadCover"), undefined, { timeout: 5000 });
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  const frames = /** @type {{drawn: boolean, covered: boolean}[]} */ (await page.evaluate(() => {
+    const w = /** @type {any} */ (window);
+    w.__sampling = false;
+    return w.__frames;
+  }));
+  const blank = frames.filter((f) => !f.drawn && !f.covered).length;
+  assert.equal(blank, 0, `${blank} blank frame(s) of ${frames.length}`);
+  assert.ok(frames.some((f) => f.covered), "the cover was shown");
+  assert.ok(frames.at(-1)?.drawn, "the new page is drawn at the end");
+
+  // a cover whose pages never finish goes by itself; a wheel takes it away at once
+  await page.evaluate(() => /** @type {any} */ (window).__reload());
+  await page.locator("#reloadCover").waitFor({ state: "attached" }).catch(() => {});
+  await page.mouse.move(500, 400);
+  await page.mouse.wheel(0, 40);
+  await page.waitForFunction(() => !document.getElementById("reloadCover"), undefined, { timeout: 2000 });
+
+  assert.deepEqual(errors, []);
+  await page.close();
+});

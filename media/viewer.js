@@ -222,9 +222,100 @@ function syncPageCount() {
   if (mapper && pdfDocument) mapper.pagesNumber = pdfDocument.numPages;
 }
 
+/** pdf.js's RenderingStates.FINISHED. */
+const RENDER_FINISHED = 3;
+/** How long a reload cover stays at most when the pages under it never finish drawing (ms). */
+const COVER_TIMEOUT_MS = 1500;
+
+/**
+ * A reload's cover: a still picture of the pages on screen, laid over the view while the
+ * swap empties the pages and pdf.js draws the new ones, so the view does not flash blank.
+ * Gone once every page in view has drawn, at the first wheel, click or key, or after
+ * COVER_TIMEOUT_MS.
+ */
+const cover = {
+  /** @type {HTMLDivElement | null} */ el: null,
+  /** @type {ReturnType<typeof setTimeout> | undefined} */ timer: undefined,
+};
+
+/** The page views (0-based indexes) intersecting the view. @returns {number[]} */
+function pagesInView() {
+  const box = container.getBoundingClientRect();
+  const bottom = box.top + container.clientHeight;
+  const right = box.left + container.clientWidth;
+  /** @type {number[]} */
+  const out = [];
+  for (const div of container.querySelectorAll(".page[data-page-number]")) {
+    const r = div.getBoundingClientRect();
+    if (r.bottom > box.top && r.top < bottom && r.right > box.left && r.left < right) {
+      out.push(Number(/** @type {HTMLElement} */ (div).dataset.pageNumber) - 1);
+    }
+  }
+  return out;
+}
+
+/** Lay a picture of the pages now on screen over the view (keeps an existing cover). */
+function coverView() {
+  if (cover.el) {
+    clearTimeout(cover.timer);
+    cover.timer = setTimeout(uncover, COVER_TIMEOUT_MS);
+    return;
+  }
+  if (!isVisible()) return;
+  const box = container.getBoundingClientRect();
+  const el = document.createElement("div");
+  el.id = "reloadCover";
+  Object.assign(el.style, { left: `${box.left}px`, top: `${box.top}px`, width: `${container.clientWidth}px`, height: `${container.clientHeight}px` });
+  for (const i of pagesInView()) {
+    const div = pdfViewer.getPageView(i)?.div;
+    if (!div) continue;
+    // the page itself (white, with its border and shadow) and each of its canvases (the
+    // base render and, zoomed in, the sharper detail canvas over part of it)
+    const pageRect = div.getBoundingClientRect();
+    const page = document.createElement("div");
+    page.className = "coverPage";
+    // the white area is the content box: pdf.js draws the page's shadow in its border
+    Object.assign(page.style, {
+      left: `${pageRect.left + div.clientLeft - box.left}px`, top: `${pageRect.top + div.clientTop - box.top}px`,
+      width: `${div.clientWidth}px`, height: `${div.clientHeight}px`,
+    });
+    el.append(page);
+    for (const src of div.querySelectorAll("canvas")) {
+      const c = /** @type {HTMLCanvasElement} */ (src);
+      if (!c.width || !c.height || c.hidden) continue;
+      const r = c.getBoundingClientRect();
+      const copy = document.createElement("canvas");
+      copy.width = c.width;
+      copy.height = c.height;
+      copy.getContext("2d")?.drawImage(c, 0, 0);
+      Object.assign(copy.style, { left: `${r.left - box.left}px`, top: `${r.top - box.top}px`, width: `${r.width}px`, height: `${r.height}px` });
+      el.append(copy);
+    }
+  }
+  document.body.append(el);
+  cover.el = el;
+  cover.timer = setTimeout(uncover, COVER_TIMEOUT_MS);
+}
+
+function uncover() {
+  clearTimeout(cover.timer);
+  cover.el?.remove();
+  cover.el = null;
+}
+
+/** Drop the cover once every page in view has drawn (after the view is restored). */
+function uncoverIfDrawn() {
+  if (!cover.el || restoreView) return;
+  const pages = pagesInView();
+  if (pages.length && pages.every((i) => pdfViewer.getPageView(i)?.renderingState === RENDER_FINISHED)) uncover();
+}
+eventBus.on("pagerendered", () => uncoverIfDrawn());
+for (const type of ["wheel", "pointerdown", "keydown"]) window.addEventListener(type, () => cover.el && uncover(), { capture: true, passive: true });
+
 /** Show `doc`, restoring `view` (or fitting the width) once its pages are laid out. @param {any} doc @param {View | null} view @param {boolean} reload */
 function swapIn(doc, view, reload) {
   const old = pdfDocument;
+  if (old && reload) coverView();
   restoreView = view;
   isReload = reload;
   pdfDocument = doc;
@@ -307,6 +398,7 @@ eventBus.on("pagesinit", () => {
   findOrigin = null;
   if (!findbar.hidden && findInput.value) find("new", false);
   if (pendingFlash) requestAnimationFrame(onShown);
+  requestAnimationFrame(uncoverIfDrawn);
 });
 
 eventBus.on("pagechanging", (/** @type {{pageNumber: number}} */ { pageNumber }) => {
