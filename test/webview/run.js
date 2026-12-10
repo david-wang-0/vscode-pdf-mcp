@@ -2189,12 +2189,18 @@ test("reload: no blank frame; the old pages stay on screen as a still cover unti
   assert.ok(frames.some((f) => f.covered), "the cover was shown");
   assert.ok(frames.at(-1)?.drawn, "the new page is drawn at the end");
 
-  // a cover whose pages never finish goes by itself; a wheel takes it away at once
-  await page.evaluate(() => /** @type {any} */ (window).__reload());
-  await page.locator("#reloadCover").waitFor({ state: "attached" }).catch(() => {});
-  await page.mouse.move(500, 400);
-  await page.mouse.wheel(0, 40);
-  await page.waitForFunction(() => !document.getElementById("reloadCover"), undefined, { timeout: 2000 });
+  // a wheel takes the cover away at once (sent in the frame the cover appears, before the
+  // pages under it could finish)
+  const wheeled = await page.evaluate(() => new Promise((resolve) => {
+    new MutationObserver((_, obs) => {
+      if (!document.getElementById("reloadCover")) return;
+      obs.disconnect();
+      document.getElementById("viewerContainer")?.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 40 }));
+      resolve(!document.getElementById("reloadCover"));
+    }).observe(document.body, { childList: true });
+    /** @type {any} */ (window).__reload();
+  }));
+  assert.equal(wheeled, true, "the wheel removed the cover");
 
   assert.deepEqual(errors, []);
   await page.close();

@@ -303,9 +303,9 @@ function uncover() {
   cover.el = null;
 }
 
-/** Drop the cover once every page in view has drawn (after the view is restored). */
+/** Drop the cover once every page in view has drawn. */
 function uncoverIfDrawn() {
-  if (!cover.el || restoreView) return;
+  if (!cover.el) return;
   const pages = pagesInView();
   if (pages.length && pages.every((i) => pdfViewer.getPageView(i)?.renderingState === RENDER_FINISHED)) uncover();
 }
@@ -398,7 +398,6 @@ eventBus.on("pagesinit", () => {
   findOrigin = null;
   if (!findbar.hidden && findInput.value) find("new", false);
   if (pendingFlash) requestAnimationFrame(onShown);
-  requestAnimationFrame(uncoverIfDrawn);
 });
 
 eventBus.on("pagechanging", (/** @type {{pageNumber: number}} */ { pageNumber }) => {

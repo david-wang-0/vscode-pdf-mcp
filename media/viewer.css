@@ -159,7 +159,8 @@ body.tool-note .page, body.tool-note .textLayer, body.tool-note .textLayer span 
 #toolbar { overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
 #toolbar::-webkit-scrollbar { display: none; }
 #toolbar > * { flex-shrink: 0; white-space: nowrap; }
-#toolbar button[aria-pressed="true"], #findbar button[aria-checked="true"] {
+/* also the mini-bar's chosen style: a toggled option, not a blue focus ring */
+#toolbar button[aria-pressed="true"], #findbar button[aria-checked="true"], .styleButton[aria-pressed="true"] {
   background: var(--vscode-inputOption-activeBackground, rgba(0, 95, 184, 0.2));
   color: var(--vscode-inputOption-activeForeground, #000);
   border-color: var(--vscode-inputOption-activeBorder, #005fb8);
@@ -234,14 +235,7 @@ body.tool-note .page, body.tool-note .textLayer, body.tool-note .textLayer span 
   background: var(--swatch) !important;
   border: 1px solid rgba(0, 0, 0, 0.35);
 }
-/* The chosen style and colour: no blue focus ring (it read as a stray outline). The style
-   button is framed like a toggled toolbar button (the find widget's Aa / .* options); the
-   swatch, whose fill is its colour, gets a thin ring in the text colour. */
-.styleButton[aria-pressed="true"] {
-  background: var(--vscode-inputOption-activeBackground, rgba(0, 95, 184, 0.2));
-  color: var(--vscode-inputOption-activeForeground, inherit);
-  border-color: var(--vscode-inputOption-activeBorder, #005fb8);
-}
+/* the chosen swatch, whose fill is its colour: a thin ring in the text colour, not a blue focus ring */
 .swatchButton[aria-pressed="true"] { outline: 1px solid var(--vscode-foreground, #222); outline-offset: 1px; }
 .menu { position: fixed; z-index: 50; padding: 6px; }
 
