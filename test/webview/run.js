@@ -785,6 +785,29 @@ test("toolbar and find bar: icon buttons in the codicon font, named and with too
   const add = await look(".noteEditor:visible button.primary");
   assert.equal(add.bg, "rgb(1, 2, 3)");
   assert.notEqual(add.height, 22);
+  await page.keyboard.press("Escape");
+  await page.click("#markTools .tool[data-tool='note']");
+
+  // the mini-bar marks the chosen style like a toggled option and the chosen colour with a
+  // thin ring, never a thick focus-coloured outline; its textarea shows focus by its border
+  await page.evaluate((v) => document.documentElement.style.setProperty("--vscode-focusBorder", v), "rgb(0, 0, 255)");
+  await selectSpan(page, 1, "Filler line 5 on");
+  await page.locator(".miniBar:visible").waitFor();
+  const ring = (/** @type {string} */ sel) => page.locator(sel).evaluate((e) => {
+    const cs = getComputedStyle(e);
+    return { outline: `${cs.outlineWidth} ${cs.outlineStyle} ${cs.outlineColor}`, bg: cs.backgroundColor, border: cs.borderTopColor };
+  });
+  const style = await ring(".miniBar .styleButton[aria-pressed='true']");
+  assert.equal(style.bg, "rgb(10, 20, 30)");
+  assert.equal(style.border, "rgb(70, 80, 90)");
+  assert.doesNotMatch(style.outline, /solid/, `style button outline ${style.outline}`);
+  const swatch = await ring(".miniBar .swatchButton[aria-pressed='true']");
+  assert.doesNotMatch(swatch.outline, /^2px|rgb\(0, 0, 255\)/, `swatch outline ${swatch.outline}`);
+  await page.click(".miniBar .noteButton");
+  await page.locator(".miniBar textarea").focus();
+  const ta = await ring(".miniBar textarea");
+  assert.equal(ta.border, "rgb(0, 0, 255)");
+  assert.doesNotMatch(ta.outline, /solid/, `textarea outline ${ta.outline}`);
 
   assert.deepEqual(errors, []);
   await page.close();

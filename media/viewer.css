@@ -189,7 +189,8 @@ body.tool-note .page, body.tool-note .textLayer, body.tool-note .textLayer span 
   box-sizing: border-box;
   width: 100%;
 }
-.vpdf-ui textarea:focus { outline: 1px solid var(--vscode-focusBorder, #0078d4); }
+/* focused: the border turns the focus colour, as in VS Code's inputs, not a second ring outside it */
+.vpdf-ui textarea:focus { outline: none; border-color: var(--vscode-focusBorder, #0078d4); }
 
 #vpdfLayer { position: absolute; left: 0; top: 0; width: 0; height: 0; z-index: 30; }
 .miniBar, .popover, .noteEditor, .tip, .menu, .synctexTip {
@@ -221,8 +222,15 @@ body.tool-note .page, body.tool-note .textLayer, body.tool-note .textLayer span 
   background: var(--swatch) !important;
   border: 1px solid rgba(0, 0, 0, 0.35);
 }
-.swatchButton[aria-pressed="true"] { outline: 2px solid var(--vscode-focusBorder, #0078d4); outline-offset: 1px; }
-.styleButton[aria-pressed="true"] { outline: 2px solid var(--vscode-focusBorder, #0078d4); }
+/* The chosen style and colour: no blue focus ring (it read as a stray outline). The style
+   button is framed like a toggled toolbar button (the find widget's Aa / .* options); the
+   swatch, whose fill is its colour, gets a thin ring in the text colour. */
+.styleButton[aria-pressed="true"] {
+  background: var(--vscode-inputOption-activeBackground, rgba(0, 95, 184, 0.2));
+  color: var(--vscode-inputOption-activeForeground, inherit);
+  border-color: var(--vscode-inputOption-activeBorder, #005fb8);
+}
+.swatchButton[aria-pressed="true"] { outline: 1px solid var(--vscode-foreground, #222); outline-offset: 1px; }
 .menu { position: fixed; z-index: 50; padding: 6px; }
 
 .noteEditor { padding: 6px; width: 280px; display: flex; flex-direction: column; gap: 4px; align-items: flex-end; }
